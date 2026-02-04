@@ -1,21 +1,38 @@
-import { useState, useEffect } from 'react'
-import { expenseApi } from '../utils/api'
-import type { Expense, PaginationParams, PaginatedResponse } from '../types'
+import { useState, useEffect, useCallback } from 'react'
+import { useExpenseStore } from '../stores/expenseStore'
+import type { Expense } from '../types'
+import type { ExpenseQueryParams } from '../services/expenseService'
+
+// 默认分类选项
+const DEFAULT_CATEGORIES = ['餐饮', '交通', '购物', '娱乐', '居住', '通讯', '医疗', '教育', '其他']
 
 /**
  * Expenses 消费记录页面
- * 展示和管理用户的消费记录列表
+ * 展示和管理用户的消费记录列表，支持分页、筛选、增删改查功能
  */
 function Expenses() {
-  const [expenses, setExpenses] = useState<Expense[]>([])
-  const [loading, setLoading] = useState(true)
-  const [pagination, setPagination] = useState<PaginationParams>({ page: 1, limit: 10 })
-  const [total, setTotal] = useState(0)
-  const [showModal, setShowModal] = useState(false)
-  const [editingExpense, setEditingExpense] = useState<Expense | null>(null)
+  const { 
+    expenses, 
+    isLoading, 
+    error, 
+    fetchExpenses, 
+    createExpense, 
+    updateExpense, 
+    deleteExpense,
+    clearError,
+    total,
+    page,
+    totalPages
+  } = useExpenseStore()
+  
+  // 筛选状态
   const [filterCategory, setFilterCategory] = useState('')
   const [filterDateRange, setFilterDateRange] = useState({ start: '', end: '' })
-
+  
+  // 弹窗状态
+  const [showModal, setShowModal] = useState(false)
+  const [editingExpense, setEditingExpense] = useState<Expense | null>(null)
+  
   // 表单状态
   const [formData, setFormData] = useState({
     amount: '',
@@ -24,51 +41,38 @@ function Expenses() {
     date: new Date().toISOString().split('T')[0],
   })
 
-  // 分类选项
-  const categories = ['餐饮', '交通', '购物', '娱乐', '居住', '通讯', '医疗', '教育', '其他']
-
-  useEffect(() => {
-    /**
-     * 加载消费记录列表
-     * 根据分页和筛选条件获取数据
-     */
-    const loadExpenses = async () => {
-      setLoading(true)
-      try {
-        // 模拟数据加载（实际项目中应调用真实API）
-        const mockExpenses: Expense[] = [
-          { id: '1', userId: 'user1', amount: 50, category: '餐饮', description: '午餐', date: '2024-01-15', createdAt: '2024-01-15T10:00:00Z' },
-          { id: '2', userId: 'user1', amount: 120, category: '交通', description: '打车', date: '2024-01-15', createdAt: '2024-01-15T14:00:00Z' },
-          { id: '3', userId: 'user1', amount: 299, category: '购物', description: '衣服', date: '2024-01-14', createdAt: '2024-01-14T16:00:00Z' },
-          { id: '4', userId: 'user1', amount: 35, category: '餐饮', description: '咖啡', date: '2024-01-14', createdAt: '2024-01-14T09:00:00Z' },
-          { id: '5', userId: 'user1', amount: 88, category: '娱乐', description: '电影票', date: '2024-01-13', createdAt: '2024-01-13T20:00:00Z' },
-          { id: '6', userId: 'user1', amount: 2000, category: '居住', description: '房租', date: '2024-01-01', createdAt: '2024-01-01T09:00:00Z' },
-          { id: '7', userId: 'user1', amount: 99, category: '通讯', description: '手机费', date: '2024-01-01', createdAt: '2024-01-01T11:00:00Z' },
-        ]
-
-        // 应用筛选条件
-        let filtered = mockExpenses
-        if (filterCategory) {
-          filtered = filtered.filter(e => e.category === filterCategory)
-        }
-        if (filterDateRange.start) {
-          filtered = filtered.filter(e => e.date >= filterDateRange.start)
-        }
-        if (filterDateRange.end) {
-          filtered = filtered.filter(e => e.date <= filterDateRange.end)
-        }
-
-        setExpenses(filtered)
-        setTotal(filtered.length)
-      } catch (error) {
-        console.error('加载消费记录失败:', error)
-      } finally {
-        setLoading(false)
-      }
+  /**
+   * 加载消费记录列表
+   * 根据分页和筛选条件获取数据
+   */
+  const loadExpenses = useCallback(async () => {
+    const params: ExpenseQueryParams = {
+      page,
+      limit: 10,
     }
+    
+    if (filterCategory) {
+      params.category = filterCategory
+    }
+    if (filterDateRange.start) {
+      params.startDate = filterDateRange.start
+    }
+    if (filterDateRange.end) {
+      params.endDate = filterDateRange.end
+    }
+    
+    await fetchExpenses(params)
+  }, [page, filterCategory, filterDateRange, fetchExpenses])
 
+  // 初始加载和筛选条件变化时重新获取数据
+  useEffect(() => {
     loadExpenses()
-  }, [pagination, filterCategory, filterDateRange])
+  }, [loadExpenses])
+
+  // 清除错误信息
+  useEffect(() => {
+    clearError()
+  }, [clearError])
 
   /**
    * 打开新增记录弹窗
@@ -112,25 +116,16 @@ function Expenses() {
       }
 
       if (editingExpense) {
-        // 编辑模式 - 更新记录
-        setExpenses(prev =>
-          prev.map(e => (e.id === editingExpense.id ? { ...e, ...expenseData } : e))
-        )
+        // 编辑模式
+        await updateExpense(editingExpense.id, expenseData)
       } else {
-        // 新增模式 - 添加记录
-        const newExpense: Expense = {
-          id: Date.now().toString(),
-          userId: 'user1',
-          ...expenseData,
-          createdAt: new Date().toISOString(),
-        }
-        setExpenses(prev => [newExpense, ...prev])
-        setTotal(prev => prev + 1)
+        // 新增模式
+        await createExpense(expenseData)
       }
 
       setShowModal(false)
-    } catch (error) {
-      console.error('保存消费记录失败:', error)
+    } catch (err) {
+      console.error('保存消费记录失败:', err)
     }
   }
 
@@ -138,10 +133,13 @@ function Expenses() {
    * 删除消费记录
    * @param id - 要删除的记录ID
    */
-  const handleDelete = (id: string) => {
+  const handleDelete = async (id: string) => {
     if (window.confirm('确定要删除这条消费记录吗？')) {
-      setExpenses(prev => prev.filter(e => e.id !== id))
-      setTotal(prev => prev - 1)
+      try {
+        await deleteExpense(id)
+      } catch (err) {
+        console.error('删除消费记录失败:', err)
+      }
     }
   }
 
@@ -165,6 +163,14 @@ function Expenses() {
     return colorMap[category] || 'bg-gray-100 text-gray-800'
   }
 
+  /**
+   * 处理分页变化
+   * @param newPage - 新的页码
+   */
+  const handlePageChange = (newPage: number) => {
+    useExpenseStore.setState({ page: newPage })
+  }
+
   return (
     <div className="space-y-6">
       <div className="flex justify-between items-center">
@@ -177,17 +183,27 @@ function Expenses() {
         </button>
       </div>
 
+      {/* 错误提示 */}
+      {error && (
+        <div className="bg-red-100 border border-red-400 text-red-700 px-4 py-3 rounded">
+          {error}
+        </div>
+      )}
+
       {/* 筛选区域 */}
       <div className="bg-white rounded-lg shadow p-4 flex flex-wrap gap-4">
         <div>
           <label className="block text-sm text-gray-600 mb-1">分类筛选</label>
           <select
             value={filterCategory}
-            onChange={(e) => setFilterCategory(e.target.value)}
+            onChange={(e) => {
+              setFilterCategory(e.target.value)
+              handlePageChange(1)
+            }}
             className="border rounded-lg px-3 py-2 focus:outline-none focus:ring-2 focus:ring-blue-500"
           >
             <option value="">全部分类</option>
-            {categories.map(cat => (
+            {DEFAULT_CATEGORIES.map(cat => (
               <option key={cat} value={cat}>{cat}</option>
             ))}
           </select>
@@ -197,7 +213,10 @@ function Expenses() {
           <input
             type="date"
             value={filterDateRange.start}
-            onChange={(e) => setFilterDateRange(prev => ({ ...prev, start: e.target.value }))}
+            onChange={(e) => {
+              setFilterDateRange(prev => ({ ...prev, start: e.target.value }))
+              handlePageChange(1)
+            }}
             className="border rounded-lg px-3 py-2 focus:outline-none focus:ring-2 focus:ring-blue-500"
           />
         </div>
@@ -206,7 +225,10 @@ function Expenses() {
           <input
             type="date"
             value={filterDateRange.end}
-            onChange={(e) => setFilterDateRange(prev => ({ ...prev, end: e.target.value }))}
+            onChange={(e) => {
+              setFilterDateRange(prev => ({ ...prev, end: e.target.value }))
+              handlePageChange(1)
+            }}
             className="border rounded-lg px-3 py-2 focus:outline-none focus:ring-2 focus:ring-blue-500"
           />
         </div>
@@ -217,7 +239,7 @@ function Expenses() {
 
       {/* 消费记录列表 */}
       <div className="bg-white rounded-lg shadow overflow-hidden">
-        {loading ? (
+        {isLoading ? (
           <div className="p-8 text-center text-gray-500">加载中...</div>
         ) : expenses.length === 0 ? (
           <div className="p-8 text-center text-gray-500">暂无消费记录</div>
@@ -233,7 +255,7 @@ function Expenses() {
               </tr>
             </thead>
             <tbody className="divide-y divide-gray-200">
-              {expenses.map((expense) => (
+              {expenses.map((expense: Expense) => (
                 <tr key={expense.id} className="hover:bg-gray-50">
                   <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-500">
                     {expense.date}
@@ -271,21 +293,21 @@ function Expenses() {
       </div>
 
       {/* 分页 */}
-      {total > pagination.limit && (
+      {totalPages > 1 && (
         <div className="flex justify-center gap-2">
           <button
-            onClick={() => setPagination(prev => ({ ...prev, page: prev.page - 1 }))}
-            disabled={pagination.page === 1}
+            onClick={() => handlePageChange(page - 1)}
+            disabled={page <= 1}
             className="px-4 py-2 border rounded-lg disabled:opacity-50 disabled:cursor-not-allowed hover:bg-gray-50"
           >
             上一页
           </button>
           <span className="px-4 py-2">
-            第 {pagination.page} 页 / 共 {Math.ceil(total / pagination.limit)} 页
+            第 {page} 页 / 共 {totalPages} 页
           </span>
           <button
-            onClick={() => setPagination(prev => ({ ...prev, page: prev.page + 1 }))}
-            disabled={pagination.page >= Math.ceil(total / pagination.limit)}
+            onClick={() => handlePageChange(page + 1)}
+            disabled={page >= totalPages}
             className="px-4 py-2 border rounded-lg disabled:opacity-50 disabled:cursor-not-allowed hover:bg-gray-50"
           >
             下一页
@@ -306,10 +328,12 @@ function Expenses() {
                 <input
                   type="number"
                   step="0.01"
+                  min="0"
                   value={formData.amount}
                   onChange={(e) => setFormData(prev => ({ ...prev, amount: e.target.value }))}
                   className="w-full border rounded-lg px-3 py-2 focus:outline-none focus:ring-2 focus:ring-blue-500"
                   placeholder="请输入金额"
+                  required
                 />
               </div>
               <div>
@@ -319,7 +343,7 @@ function Expenses() {
                   onChange={(e) => setFormData(prev => ({ ...prev, category: e.target.value }))}
                   className="w-full border rounded-lg px-3 py-2 focus:outline-none focus:ring-2 focus:ring-blue-500"
                 >
-                  {categories.map(cat => (
+                  {DEFAULT_CATEGORIES.map(cat => (
                     <option key={cat} value={cat}>{cat}</option>
                   ))}
                 </select>
@@ -331,6 +355,7 @@ function Expenses() {
                   value={formData.date}
                   onChange={(e) => setFormData(prev => ({ ...prev, date: e.target.value }))}
                   className="w-full border rounded-lg px-3 py-2 focus:outline-none focus:ring-2 focus:ring-blue-500"
+                  required
                 />
               </div>
               <div>

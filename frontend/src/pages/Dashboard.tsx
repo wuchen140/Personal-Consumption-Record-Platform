@@ -1,163 +1,95 @@
 import { useState, useEffect } from 'react'
-import {
-  Chart as ChartJS,
-  CategoryScale,
-  LinearScale,
-  PointElement,
-  LineElement,
-  BarElement,
-  ArcElement,
-  Title,
-  Tooltip,
-  Legend,
-  Filler,
-} from 'chart.js'
-import { Line, Doughnut, Bar } from 'react-chartjs-2'
-import { expenseApi } from '../utils/api'
-import type { Expense, PaginatedResponse } from '../types'
-
-// 注册Chart.js组件
-ChartJS.register(
-  CategoryScale,
-  LinearScale,
-  PointElement,
-  LineElement,
-  BarElement,
-  ArcElement,
-  Title,
-  Tooltip,
-  Legend,
-  Filler
-)
+import { useAuthStore } from '../stores/authStore'
+import { useExpenseStore } from '../stores/expenseStore'
+import type { Expense } from '../types'
 
 /**
  * Dashboard 仪表盘页面
- * 显示消费数据的统计图表和分析
+ * 显示消费数据的统计图表和分析，包括欢迎信息、最近消费记录和本月统计
  */
 function Dashboard() {
-  const [monthlyData, setMonthlyData] = useState<Array<{ month: string; amount: number }>>([])
-  const [categoryData, setCategoryData] = useState<Array<{ category: string; amount: number }>>([])
-  const [weeklyData, setWeeklyData] = useState<Array<{ day: string; amount: number }>>([])
-  const [loading, setLoading] = useState(true)
+  const { user } = useAuthStore()
+  const { expenses, fetchExpenses, isLoading } = useExpenseStore()
+  
+  // 本月统计数据
+  const [monthlyStats, setMonthlyStats] = useState({
+    totalAmount: 0,
+    expenseCount: 0,
+    avgAmount: 0,
+  })
 
   useEffect(() => {
     /**
      * 加载仪表盘数据
-     * 从API获取消费统计数据
+     * 获取消费记录用于统计
      */
     const loadDashboardData = async () => {
       try {
-        // 模拟数据加载（实际项目中应调用真实API）
-        const mockMonthly = [
-          { month: '1月', amount: 2500 },
-          { month: '2月', amount: 3200 },
-          { month: '3月', amount: 2800 },
-          { month: '4月', amount: 4100 },
-          { month: '5月', amount: 3600 },
-          { month: '6月', amount: 2900 },
-        ]
-        const mockCategory = [
-          { category: '餐饮', amount: 1200 },
-          { category: '交通', amount: 600 },
-          { category: '购物', amount: 800 },
-          { category: '娱乐', amount: 400 },
-          { category: '其他', amount: 300 },
-        ]
-        const mockWeekly = [
-          { day: '周一', amount: 150 },
-          { day: '周二', amount: 200 },
-          { day: '周三', amount: 180 },
-          { day: '周四', amount: 250 },
-          { day: '周五', amount: 300 },
-          { day: '周六', amount: 400 },
-          { day: '周日', amount: 350 },
-        ]
-        setMonthlyData(mockMonthly)
-        setCategoryData(mockCategory)
-        setWeeklyData(mockWeekly)
+        // 获取最近10条记录用于展示
+        await fetchExpenses({ page: 1, limit: 10 })
       } catch (error) {
         console.error('加载仪表盘数据失败:', error)
-      } finally {
-        setLoading(false)
       }
     }
 
     loadDashboardData()
-  }, [])
+  }, [fetchExpenses])
+
+  // 计算本月统计数据
+  useEffect(() => {
+    const now = new Date()
+    const currentMonth = now.getMonth()
+    const currentYear = now.getFullYear()
+    
+    const thisMonthExpenses = expenses.filter((expense: Expense) => {
+      const expenseDate = new Date(expense.date)
+      return expenseDate.getMonth() === currentMonth && 
+             expenseDate.getFullYear() === currentYear
+    })
+    
+    const totalAmount = thisMonthExpenses.reduce((sum: number, exp: Expense) => sum + exp.amount, 0)
+    
+    setMonthlyStats({
+      totalAmount,
+      expenseCount: thisMonthExpenses.length,
+      avgAmount: thisMonthExpenses.length > 0 ? totalAmount / thisMonthExpenses.length : 0,
+    })
+  }, [expenses])
+
+  // 最近5条消费记录
+  const recentExpenses = expenses.slice(0, 5)
 
   /**
-   * 月度支出趋势图配置
+   * 获取分类对应的颜色
+   * @param category - 分类名称
+   * @returns 颜色类名字符串
    */
-  const monthlyChartData = {
-    labels: monthlyData.map(item => item.month),
-    datasets: [
-      {
-        label: '月度支出 (元)',
-        data: monthlyData.map(item => item.amount),
-        borderColor: 'rgb(59, 130, 246)',
-        backgroundColor: 'rgba(59, 130, 246, 0.1)',
-        fill: true,
-        tension: 0.4,
-      },
-    ],
+  const getCategoryColor = (category: string): string => {
+    const colorMap: Record<string, string> = {
+      餐饮: 'bg-orange-100 text-orange-800',
+      交通: 'bg-blue-100 text-blue-800',
+      购物: 'bg-purple-100 text-purple-800',
+      娱乐: 'bg-pink-100 text-pink-800',
+      居住: 'bg-gray-100 text-gray-800',
+      通讯: 'bg-green-100 text-green-800',
+      医疗: 'bg-red-100 text-red-800',
+      教育: 'bg-indigo-100 text-indigo-800',
+      其他: 'bg-yellow-100 text-yellow-800',
+    }
+    return colorMap[category] || 'bg-gray-100 text-gray-800'
   }
 
   /**
-   * 分类支出饼图配置
+   * 格式化日期显示
+   * @param dateStr - 日期字符串
+   * @returns 格式化后的日期
    */
-  const categoryChartData = {
-    labels: categoryData.map(item => item.category),
-    datasets: [
-      {
-        data: categoryData.map(item => item.amount),
-        backgroundColor: [
-          'rgba(239, 68, 68, 0.8)',
-          'rgba(59, 130, 246, 0.8)',
-          'rgba(16, 185, 129, 0.8)',
-          'rgba(245, 158, 11, 0.8)',
-          'rgba(139, 92, 246, 0.8)',
-        ],
-        borderWidth: 0,
-      },
-    ],
+  const formatDate = (dateStr: string): string => {
+    const date = new Date(dateStr)
+    return `${date.getMonth() + 1}/${date.getDate()}`
   }
 
-  /**
-   * 周支出柱状图配置
-   */
-  const weeklyChartData = {
-    labels: weeklyData.map(item => item.day),
-    datasets: [
-      {
-        label: '周支出 (元)',
-        data: weeklyData.map(item => item.amount),
-        backgroundColor: 'rgba(16, 185, 129, 0.8)',
-        borderRadius: 4,
-      },
-    ],
-  }
-
-  // 图表通用配置
-  const chartOptions = {
-    responsive: true,
-    maintainAspectRatio: false,
-    plugins: {
-      legend: {
-        display: false,
-      },
-    },
-    scales: {
-      y: {
-        beginAtZero: true,
-      },
-    },
-  }
-
-  // 计算总支出
-  const totalExpense = monthlyData.reduce((sum, item) => sum + item.amount, 0)
-  const avgMonthly = totalExpense / monthlyData.length || 0
-
-  if (loading) {
+  if (isLoading && expenses.length === 0) {
     return (
       <div className="flex items-center justify-center h-64">
         <div className="text-gray-500">加载中...</div>
@@ -167,75 +99,119 @@ function Dashboard() {
 
   return (
     <div className="space-y-6">
-      <h2 className="text-2xl font-bold text-gray-800">数据仪表盘</h2>
+      {/* 欢迎信息 */}
+      <div className="bg-gradient-to-r from-blue-500 to-purple-500 rounded-lg shadow p-6 text-white">
+        <h2 className="text-2xl font-bold mb-2">
+          欢迎回来，{user?.name || '用户'}！
+        </h2>
+        <p className="text-sm opacity-90">
+          今天是 {new Date().toLocaleDateString('zh-CN', { 
+            year: 'numeric', 
+            month: 'long', 
+            day: 'numeric',
+            weekday: 'long'
+          })}
+        </p>
+      </div>
 
-      {/* 统计概览卡片 */}
-      <div className="grid grid-cols-1 md:grid-cols-4 gap-6">
+      {/* 本月统计卡片 */}
+      <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
         <div className="bg-white rounded-lg shadow p-6">
-          <h3 className="text-gray-500 text-sm">半年总支出</h3>
-          <p className="text-3xl font-bold text-red-500">¥{totalExpense.toLocaleString()}</p>
-        </div>
-        <div className="bg-white rounded-lg shadow p-6">
-          <h3 className="text-gray-500 text-sm">月均支出</h3>
-          <p className="text-3xl font-bold text-blue-500">¥{avgMonthly.toFixed(2)}</p>
-        </div>
-        <div className="bg-white rounded-lg shadow p-6">
-          <h3 className="text-gray-500 text-sm">最高单月</h3>
-          <p className="text-3xl font-bold text-green-500">
-            ¥{Math.max(...monthlyData.map(item => item.amount)).toLocaleString()}
+          <h3 className="text-gray-500 text-sm">本月总支出</h3>
+          <p className="text-3xl font-bold text-red-500">
+            ¥{monthlyStats.totalAmount.toLocaleString()}
+          </p>
+          <p className="text-sm text-gray-400 mt-1">
+            共 {monthlyStats.expenseCount} 笔消费
           </p>
         </div>
         <div className="bg-white rounded-lg shadow p-6">
-          <h3 className="text-gray-500 text-sm">消费类别数</h3>
-          <p className="text-3xl font-bold text-purple-500">{categoryData.length}</p>
+          <h3 className="text-gray-500 text-sm">日均支出</h3>
+          <p className="text-3xl font-bold text-blue-500">
+            ¥{monthlyStats.avgAmount.toFixed(2)}
+          </p>
+          <p className="text-sm text-gray-400 mt-1">
+            本月日均消费
+          </p>
+        </div>
+        <div className="bg-white rounded-lg shadow p-6">
+          <h3 className="text-gray-500 text-sm">消费记录</h3>
+          <p className="text-3xl font-bold text-purple-500">
+            {expenses.length}
+          </p>
+          <p className="text-sm text-gray-400 mt-1">
+            累计消费笔数
+          </p>
         </div>
       </div>
 
-      {/* 图表区域 */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-        {/* 月度支出趋势图 */}
+        {/* 最近消费记录 */}
         <div className="bg-white rounded-lg shadow p-6">
-          <h3 className="text-lg font-semibold mb-4">月度支出趋势</h3>
-          <div className="h-64">
-            <Line data={monthlyChartData} options={chartOptions} />
-          </div>
+          <h3 className="text-lg font-semibold mb-4">最近消费</h3>
+          {recentExpenses.length === 0 ? (
+            <div className="text-center text-gray-500 py-8">
+              暂无消费记录
+            </div>
+          ) : (
+            <div className="space-y-3">
+              {recentExpenses.map((expense: Expense) => (
+                <div key={expense.id} className="flex items-center justify-between p-3 bg-gray-50 rounded-lg">
+                  <div className="flex items-center gap-3">
+                    <span className={`px-2 py-1 text-xs rounded-full ${getCategoryColor(expense.category)}`}>
+                      {expense.category}
+                    </span>
+                    <div>
+                      <p className="text-sm font-medium text-gray-800">{expense.description || '无描述'}</p>
+                      <p className="text-xs text-gray-400">{formatDate(expense.date)}</p>
+                    </div>
+                  </div>
+                  <span className="text-sm font-medium text-red-500">
+                    -¥{expense.amount.toFixed(2)}
+                  </span>
+                </div>
+              ))}
+            </div>
+          )}
         </div>
 
-        {/* 分类支出饼图 */}
+        {/* 快捷操作 */}
         <div className="bg-white rounded-lg shadow p-6">
-          <h3 className="text-lg font-semibold mb-4">分类支出占比</h3>
-          <div className="h-64 flex items-center justify-center">
-            <Doughnut
-              data={categoryChartData}
-              options={{
-                responsive: true,
-                maintainAspectRatio: false,
-                plugins: {
-                  legend: {
-                    position: 'right',
-                  },
-                },
-              }}
-            />
+          <h3 className="text-lg font-semibold mb-4">快捷操作</h3>
+          <div className="grid grid-cols-2 gap-4">
+            <a href="/expenses" className="flex flex-col items-center p-4 bg-blue-50 rounded-lg hover:bg-blue-100 transition-colors">
+              <svg className="w-8 h-8 text-blue-500 mb-2" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 4v16m8-8H4" />
+              </svg>
+              <span className="text-sm font-medium text-blue-700">添加消费</span>
+            </a>
+            <a href="/categories" className="flex flex-col items-center p-4 bg-green-50 rounded-lg hover:bg-green-100 transition-colors">
+              <svg className="w-8 h-8 text-green-500 mb-2" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M7 7h.01M7 3h5c.512 0 1.024.195 1.414.586l7 7a2 2 0 010 2.828l-7 7a2 2 0 01-2.828 0l-7-7A1.994 1.994 0 013 12V7a4 4 0 014-4z" />
+              </svg>
+              <span className="text-sm font-medium text-green-700">管理分类</span>
+            </a>
           </div>
-        </div>
-      </div>
-
-      {/* 周支出柱状图 */}
-      <div className="bg-white rounded-lg shadow p-6">
-        <h3 className="text-lg font-semibold mb-4">本周支出分布</h3>
-        <div className="h-64">
-          <Bar data={weeklyChartData} options={chartOptions} />
         </div>
       </div>
 
       {/* 消费建议卡片 */}
-      <div className="bg-gradient-to-r from-blue-500 to-purple-500 rounded-lg shadow p-6 text-white">
+      <div className="bg-gradient-to-r from-amber-400 to-orange-400 rounded-lg shadow p-6 text-white">
         <h3 className="text-lg font-semibold mb-2">消费分析建议</h3>
         <ul className="space-y-2 text-sm">
-          <li>• 本月餐饮支出占比较高，建议适当控制外出就餐频率</li>
-          <li>• 相比上月，交通费用有所增加，可考虑使用公共交通工具</li>
-          <li>• 本周支出主要集中在周末，建议提前做好周末消费预算</li>
+          {monthlyStats.expenseCount === 0 ? (
+            <li>开始记录您的第一笔消费吧！</li>
+          ) : monthlyStats.totalAmount > 5000 ? (
+            <>
+              <li>本月支出较高，建议关注大额消费项目</li>
+              <li>餐饮支出占比较高，可适当控制外出就餐频率</li>
+            </>
+          ) : (
+            <>
+              <li>本月支出控制良好，继续保持！</li>
+              <li>建议定期查看消费报告，了解支出趋势</li>
+            </>
+          )}
         </ul>
       </div>
     </div>
